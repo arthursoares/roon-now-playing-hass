@@ -11,7 +11,7 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import BACKGROUNDS, DOMAIN, FONTS, LAYOUTS
+from .const import DOMAIN
 from .coordinator import RoonNowPlayingCoordinator
 
 
@@ -19,8 +19,7 @@ from .coordinator import RoonNowPlayingCoordinator
 class RoonNowPlayingSelectDescription(SelectEntityDescription):
     """Describe a Roon Now Playing select entity."""
 
-    options_key: str | None = None  # For dynamic options (zones)
-    static_options: list[str] | None = None  # For static options
+    options_key: str | None = None  # Coordinator attribute holding the options
 
 
 SELECT_TYPES: tuple[RoonNowPlayingSelectDescription, ...] = (
@@ -28,25 +27,31 @@ SELECT_TYPES: tuple[RoonNowPlayingSelectDescription, ...] = (
         key="layout",
         name="Layout",
         icon="mdi:page-layout-body",
-        static_options=LAYOUTS,
+        options_key="layouts",
     ),
     RoonNowPlayingSelectDescription(
         key="font",
         name="Font",
         icon="mdi:format-font",
-        static_options=FONTS,
+        options_key="fonts",
     ),
     RoonNowPlayingSelectDescription(
         key="background",
         name="Background",
         icon="mdi:palette",
-        static_options=BACKGROUNDS,
+        options_key="backgrounds",
     ),
     RoonNowPlayingSelectDescription(
         key="zone",
         name="Zone",
         icon="mdi:speaker",
         options_key="zones",  # Dynamic from coordinator
+    ),
+    RoonNowPlayingSelectDescription(
+        key="scene",
+        name="Visualizer scene",
+        icon="mdi:chart-bell-curve",
+        options_key="scenes",  # Only available on servers that support scenes
     ),
 )
 
@@ -59,8 +64,8 @@ async def async_setup_entry(
     """Set up select entities from a config entry."""
     coordinator: RoonNowPlayingCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    # Track which friendly names we've added entities for (prevents duplicates on reconnect)
-    tracked_names: set[str] = set()
+    # Track which (friendly name, select key) entities exist (prevents duplicates on reconnect)
+    tracked: set[tuple[str, str]] = set()
 
     @callback
     def async_add_new_entities() -> None:
@@ -69,12 +74,17 @@ async def async_setup_entry(
 
         for client_id, client in coordinator.clients.items():
             friendly_name = client.get("friendlyName")
-            if friendly_name and friendly_name not in tracked_names:
-                tracked_names.add(friendly_name)
-                for description in SELECT_TYPES:
-                    new_entities.append(
-                        RoonNowPlayingSelect(coordinator, friendly_name, description)
-                    )
+            if not friendly_name:
+                continue
+            for description in SELECT_TYPES:
+                if description.key == "scene" and not coordinator.scenes:
+                    continue  # Server does not support visualizer scenes
+                if (friendly_name, description.key) in tracked:
+                    continue
+                tracked.add((friendly_name, description.key))
+                new_entities.append(
+                    RoonNowPlayingSelect(coordinator, friendly_name, description)
+                )
 
         if new_entities:
             async_add_entities(new_entities)
@@ -138,14 +148,18 @@ class RoonNowPlayingSelect(
     @property
     def options(self) -> list[str]:
         """Return available options."""
-        if self.entity_description.static_options:
-            return list(self.entity_description.static_options)
-
-        # Dynamic options (zones)
-        if self.entity_description.options_key == "zones":
+        key = self.entity_description.options_key
+        if key == "zones":
             return [zone["display_name"] for zone in self.coordinator.zones]
+        if not key:
+            return []
 
-        return []
+        options = list(getattr(self.coordinator, key))
+        # Keep a value the server no longer lists selectable so state stays valid.
+        current = self.current_option
+        if current and current not in options:
+            options.append(current)
+        return options
 
     @property
     def current_option(self) -> str | None:
@@ -164,6 +178,8 @@ class RoonNowPlayingSelect(
         """Return if entity is available."""
         client = self._client
         if not client:
+            return False
+        if self.entity_description.key == "scene" and not self.coordinator.scenes:
             return False
         return not client.get("_disconnected", False)
 
@@ -190,6 +206,10 @@ class RoonNowPlayingSelect(
         elif key == "background":
             await self.coordinator.async_push_settings(
                 client_id, background=option
+            )
+        elif key == "scene":
+            await self.coordinator.async_push_settings(
+                client_id, scene=option
             )
         elif key == "zone":
             # Find zone ID from name

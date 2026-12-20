@@ -7,9 +7,11 @@ Control your [Roon Now Playing](https://github.com/arthursoares/roon-now-playing
 ## Features
 
 - Auto-discovers named screens from your Roon Now Playing server
-- Control layout, font, background, and zone for each screen
+- Control layout, font, background, and zone for each screen, plus visualizer scene when supported
 - Real-time connection status
 - WebSocket-based updates (no polling)
+
+Display options from the server are refreshed on connect and reconnect, with a built-in fallback for older servers.
 
 ## Installation
 
@@ -41,6 +43,7 @@ For each **named** screen (screens with a friendly name set in the admin panel),
 | `select.<name>_layout` | Select | Display layout |
 | `select.<name>_font` | Select | Font family |
 | `select.<name>_background` | Select | Background style |
+| `select.<name>_visualizer_scene` | Select | Visualizer scene for the screen (optional; available when supported by the server) |
 | `select.<name>_zone` | Select | Roon zone |
 | `binary_sensor.<name>_connected` | Binary Sensor | Connection status |
 
